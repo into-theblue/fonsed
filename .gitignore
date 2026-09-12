@@ -1,0 +1,76 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# ===== 部署 / 个人 / 备份 =====
+deploy/
+.git_backup_20260912/
+
+# ===== 个人 Claude 本地配置与技能库(不进论文仓库)=====
+.claude/
+
+# ===== 临时/内部脚本与杂项 =====
+tmp_verify_baseline_family.py
+_analyze_guard.py
+_extract_eps_subset.py
+qusetion.txt
+
+# ===== 原始数据(过大或第三方,不入库)=====
+# data/timeseries_real 太大(200M),保留生成脚本即可复现
+data/atp/
+data/timeseries_real/
+data/connectivity/
+data/polarisation/
+data/wikiconflict/
+data/wiki-RfA.txt
+
+# ===== 原始网络数据(SNAP 公开数据集,公网可下载,不入库)=====
+data/soc-sign-bitcoinalpha.csv/
+data/soc-sign-bitcoinotc.csv/
+refer/
+TS_FOUND/
+
+# ===== 论文编译产物(只传源码,不传中间文件)=====
+*.pdf
+*.aux
+*.log
+*.bbl
+*.blg
+*.out
+*.fls
+*.fdb_latexmk
+docs/paper/nd/manuscript.pdf
+docs/paper/nd/si.pdf
+docs/paper/nd/_nl_row*.png
+docs/paper/nd/_p6.png
+docs/paper/nd/_s3_dump.txt
+si_final_check.txt
+
+# ===== 早期草稿(正式稿在 docs/paper/nd)=====
+paper_draft.tex
+paper_draftNotes.bib
+paper_draft.pdf

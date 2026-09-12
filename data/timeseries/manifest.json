@@ -1,0 +1,65 @@
+{
+  "models": [
+    "degroot_friedkin"
+  ],
+  "param_grid": {
+    "N_values": [
+      100,
+      200
+    ],
+    "avg_k_values": [
+      6,
+      12
+    ],
+    "topologies": [
+      "ER",
+      "BA",
+      "WS"
+    ],
+    "chi_values": [
+      0.0,
+      0.1,
+      0.2
+    ],
+    "f_neg_values": [
+      0.0,
+      0.2,
+      0.4
+    ]
+  },
+  "n_seeds": 2,
+  "epsilon_values": [
+    0.1,
+    0.2,
+    0.3,
+    0.5
+  ],
+  "output_files": [
+    "data/timeseries\\degroot_friedkin_timeseries.csv"
+  ],
+  "total_rows": 7918100,
+  "total_time_min": 3.7010929306348164,
+  "columns": {
+    "config_id": "配置编号",
+    "model": "模型名称",
+    "t": "时间步",
+    "node_id": "节点编号",
+    "x": "当前意见值 x_i(t)",
+    "dx_dt": "数值导数 dx_i/dt",
+    "x_pos_mean": "正邻居意见均值",
+    "x_neg_mean": "负邻居意见均值",
+    "k_pos": "正邻居数",
+    "k_neg": "负邻居数",
+    "k_total": "总度数",
+    "clustering": "节点聚类系数",
+    "is_stubborn": "是否固执节点",
+    "N": "网络大小",
+    "avg_k": "平均度",
+    "topology": "网络拓扑",
+    "chi": "固执比例",
+    "f_negative": "负边比例",
+    "epsilon": "置信阈值（-1表示不适用）",
+    "degree_heterogeneity": "度异质性",
+    "polarization_t": "t时刻全局极化度"
+  }
+}

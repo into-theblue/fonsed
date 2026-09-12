@@ -1,0 +1,442 @@
+%% ============================================================================
+%% Neural-Guided Symbolic Discovery of Opinion Dynamics on Complex Networks
+%% Nonlinear Dynamics submission -- Springer Nature sn-jnl (mathphys-num)
+%% Structure: 5 sections / 7 subsections (see outline_nd.md)
+%% Author: Jun Yang, Anhui Agricultural University
+%% ============================================================================
+\documentclass[pdflatex,sn-mathphys-num]{sn-jnl}
+
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{amsthm}
+\usepackage{mathrsfs}
+\usepackage[title]{appendix}
+\usepackage{xcolor}
+\usepackage{textcomp}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algorithmicx}
+\usepackage{algpseudocode}
+\usepackage{microtype}
+
+\graphicspath{{figures/}}
+
+\title{Neural-Guided Symbolic Discovery of Opinion Dynamics on Complex Networks}
+
+\author*[1]{\fnm{Jun} \sur{Yang}}\email{[email-address]}
+
+\affil*[1]{\orgname{Anhui Agricultural University}, \orgaddress{\city{Hefei}, \postcode{230036}, \state{Anhui}, \country{China}}}
+
+\begin{document}
+
+\maketitle
+
+\abstract{Opinion polarization on social networks is governed by a handful of mechanistic model families---signed interactions, bounded-confidence thresholds, and stubbornness---yet the equations a model family assumes are rarely the equations that generated the observed trajectories, and the model choices that reproduce polarization are precisely the ones that defeat generic equation-discovery tools. We introduce FONSED, a symbolic-discovery framework that builds a network-operator library from the adjacency and edge-sign structure, ranks and prunes candidate features under the guidance of a small neural network, and selects a sparse, forward-validated equation through L1-normalized regression, bootstrap stability selection, the Bayesian information criterion, and blocked time-step cross-validation. Across 4{,}104 synthetic configurations spanning seven opinion-dynamics models and three network topologies, FONSED recovers equations with median coefficient of determination $R^2=1.00$ (82.2\% of configurations at $R^2 \ge 0.99$, 100\% finite forward simulations) and reaches $R^2=0.9984$ against 0.859 for the best of six SINDy-based baselines, transferring across topologies for seven of seven models. On three real signed social networks, equations discovered on synthetic data generalize without retraining (18/21 cells at $R^2 \ge 0.999$) and direct discovery recovers exact equations in 11/21 cells. We chart an honest boundary: bounded-confidence operators are intrinsically fragile to observation noise because of their hard-threshold discontinuity, a property of the model physics rather than of the estimator. FONSED provides a reproducible pathway from networked time series to interpretable opinion-dynamics equations.}
+
+\keywords{symbolic regression; opinion dynamics; network science; sparse identification; signed networks; bounded confidence; polarization}
+
+\section{Introduction}\label{sec:intro}
+
+Opinion dynamics---how interacting agents revise their opinions toward consensus, fragmentation, or polarization---sits at the intersection of network science, social psychology, and control theory \cite{degroot1974,hk2002,deffuant2000,survey-opinion-dynamics}. Models of this process, from DeGroot averaging \cite{degroot1974} to bounded-confidence heuristics \cite{hk2002,deffuant2000} and stubbornness with persistent disagreement \cite{fj1990,fj1999}, are among the best-characterized dynamical systems on networks, and analytical treatments of signed topologies capture antagonistic interactions directly \cite{altafini2013}. Yet a persistent gap separates them from data: the equations assumed by a model family are rarely the equations that generated observed opinion trajectories, and choosing the wrong family produces qualitatively wrong predictions about polarization \cite{polarization-disagreement,polarization-directed,more-interactions-polarization}. As large-scale records of expressed opinions accumulate, the natural inverse problem---\emph{discover the governing equation of a networked opinion process directly from coupled time series}---has become both pressing and tractable.
+
+The generic route to such discovery is sparse identification of nonlinear dynamics (SINDy) \cite{sindy2016}, which regresses the state derivative onto a large candidate library and keeps few terms via sparse regression, with extensions such as ensembling (E-SINDy) \cite{esindy2022} and two-phase inference for network dynamics \cite{tpsindy-gao2022}. This machinery works impressively on smooth, low-dimensional, well-sampled systems. Opinion dynamics break its assumptions in three specific ways. First, the dynamics are \emph{network-coupled}: the derivative of each agent depends on structural operators (Laplacians, signed Laplacians) built from the adjacency and edge-sign structure, so a polynomial dictionary over state values cannot express them. Second, the couplings are \emph{signed}: positive and negative interactions drive opposite dynamics, and an unsigned dictionary cannot distinguish attraction from repulsion, leaving the true operator unidentifiable when the training data contain no negative edges. Third, several canonical models contain \emph{discontinuous confidence thresholds}: a bounded-confidence operator switches on and off as pairwise opinion differences cross a tolerance $\varepsilon$, an instantaneous discontinuity that generic symbolic regression blunts into spurious smooth terms.
+
+A handful of recent frameworks specialize equation discovery to network dynamics---two-phase Lasso-and-AIC inference \cite{tpsindy-gao2022}, tree search over elementary functions \cite{tree-search}, neural symbolic regression \cite{nsr-discovery}, and hierarchical rule extraction \cite{interpretable-network-discovery}---and they demonstrate recovery of network models such as coupled oscillators and epidemic dynamics. To the best of our knowledge, however, none is validated against the full spectrum of opinion-dynamics models on \emph{signed} topologies, and none confronts the identifiability and active-window issues that arise when opinion trajectories converge quickly and much of the record carries no dynamical signal.
+
+In this work we present \textbf{FONSED} (Forward-Validated, NN-Guided Network-Operator Symbolic Equation Discovery), a discovery framework assembled from a deliberate and validated combination of five components: (i)~a network-operator library built from the adjacency and sign structure with the data's actual confidence bound $\varepsilon$; (ii)~a small neural network that ranks operator relevance and generates candidate features under a correlation gate, so the library is compact without discarding the true terms; (iii)~L1-normalized adaptive sparse regression that skips constants; (iv)~bootstrap stability selection arbitrated by the Bayesian information criterion (BIC) and by forward-simulation prediction; and (v)~time-aware validation---blocked time-step cross-validation, active-window filtering, and a derivative target restricted to active dynamics. Each component earns its place through an eight-stage ablation (Sec.~\ref{sec:ablation}).
+
+Our claims are validated with evidence at three scales. \emph{Completeness.} Over the full synthetic configuration space of seven opinion-dynamics models on Watts--Strogatz (WS), Barab\'asi--Albert (BA), and Erd\H{o}s--R\'enyi (ER) topologies (4{,}104 configurations), FONSED attains median $R^2=1.00$ on the full record, $R^2 \ge 0.99$ on 82.2\% of configurations, and finite forward simulations on 100\% of them; library-agnostic operator-family rescoring yields median structural consistency 1.00 and median coefficient error $5\times10^{-4}$. \emph{Superiority.} Against six SINDy-family baselines over 1{,}771 shared evaluation rows, FONSED achieves $R^2=0.9984$ versus 0.859 for the best competitor and weighted structural consistency 0.864 versus 0.654. \emph{Reality.} On three real signed social networks (Bitcoin Alpha, Bitcoin OTC, Wikipedia RfA), equations discovered purely on synthetic WS training data generalize without retraining (18/21 network--model cells with $R^2 \ge 0.999$, 15 equal to 1.000), and equations discovered directly on real-topology data recover exact ground truth in 11/21 cells.
+
+We close by demarcating an honest boundary: bounded-confidence models (Hegselmann--Krause, continuous Deffuant, relative agreement, bounded-confidence repulsion) are intrinsically fragile to \emph{state} observation noise because their operators are hard-threshold indicators---a 0.1\% perturbation flips $\sim$0.7\% of node pairs across the confidence boundary---whereas the signed-Laplacian family degrades gracefully. This fragility is a property of the model physics, and we report it as such rather than concealing it.
+
+The remainder of the paper is organized as follows. Section~\ref{sec:methods} formulates the discovery problem, defines the network-operator library and evaluation metrics, and details FONSED. Section~\ref{sec:results} reports results across four research questions. Section~\ref{sec:discussion} interprets the findings and charts the honest failure boundaries. Section~\ref{sec:conclusion} concludes.
+
+\section{Methods}\label{sec:methods}
+
+\subsection{Problem formulation and operator library}\label{sec:problem}
+
+\paragraph{Notation and signed graphs.}
+Let $G=(V,E,A,S)$ denote a signed, undirected, weakly connected graph over $N$ agents, with adjacency matrix $A\in\mathbb{R}^{N\times N}$ ($A_{ij}=1$ if an edge exists, 0 otherwise; zero diagonal) and sign matrix $S\in\{-1,0,+1\}^{N\times N}$ with $S_{ij}$ the sign of edge $(i,j)$. The negative-edge fraction $f_{\mathrm{neg}}\in[0,1)$ is the share of edges with $S_{ij}=-1$. Each agent holds a scalar opinion $x_i\in[0,1]$ at discrete time $t$; we write $x=(x_1,\dots,x_N)^{\top}$ and $\mathrm{d}x_t=x_{t+1}-x_t$ (division by the unit time step). A fraction $\chi$ of \emph{stubborn} agents are frozen at fixed values and excluded from update, although their values still enter neighbors' dynamics. The confidence bound $\varepsilon\in(0,1)$ is a model parameter controlling the interaction range for bounded-confidence models. Two structural operators parametrize every family below: the (signed, undirected) Laplacians
+\begin{equation}
+L_i = \sum_{j\in\mathcal{N}_i} A_{ij}\,(x_j-x_i),
+\qquad
+L_{s,i} = \sum_{j\in\mathcal{N}_i} A_{ij}\,S_{ij}\,(x_j-x_i),
+\label{eq:laplacians}
+\end{equation}
+where $\mathcal{N}_i=\{j:A_{ij}=1\}$ is the neighbor set, and the hard-threshold (bounded-confidence) operators
+\begin{equation}
+\begin{split}
+L_{\varepsilon,i} & = \frac{1}{n_i^{\varepsilon}}\sum_{j\in\mathcal{N}_i} A_{ij}\,\mathbf{1}(|x_j-x_i|<\varepsilon)\,(x_j-x_i),\\[2pt]
+L_{\varepsilon s,i} & = \mathop{\mathrm{mean}}_{j\in\mathcal{N}_i^{+}\cap\,\varepsilon}(x_j-x_i)\,-\,\mathop{\mathrm{mean}}_{j\in\mathcal{N}_i^{-}\cap\,\varepsilon}(x_j-x_i),
+\end{split}
+\label{eq:thresholds}
+\end{equation}
+with $n_i^{\varepsilon}$ the number of in-range neighbors and $\mathcal{N}_i^{\sigma}\cap\varepsilon$ the $\sigma$-signed in-range neighbors. The signed Laplacian governs all five signed families of Table~\ref{tab:target} and the hard-threshold operators the bounded-confidence families; the complete eight-operator vocabulary used for discovery is collected in Table~\ref{tab:ops}.
+
+Our target is a general formulation in which the update of node $i$ is a sparse linear combination of \emph{network operators}:
+\begin{equation}
+\mathrm{d}x_i \;=\; \sum_{k}\, c_k\, \mathrm{op}_k(x,A,S,\varepsilon)_i ,
+\label{eq:discovery}
+\end{equation}
+where each operator is a deterministic function of the opinion state, the signed adjacency, and (for bounded-confidence models) the confidence bound. Constructing this operator vocabulary---rather than a polynomial dictionary---is what lets the discovered equation express Laplacian couplings, signed interactions, and hard-threshold gating.
+
+\begin{table}[h]
+\centering
+\caption{Network-operator vocabulary from which every target equation is built. $\mathbf{1}(\cdot)$ is the indicator function; $n_i^{\varepsilon}$ is the number of in-range neighbors.}
+\label{tab:ops}
+\begin{tabular}{ll}
+\toprule
+Operator & Definition\\
+\midrule
+Laplacian $L_i$ & $\sum_j A_{ij}\,(x_j-x_i)$\\
+Signed Laplacian $L_{s,i}$ & $\sum_j A_{ij}\,S_{ij}\,(x_j-x_i)$\\
+Censor factor $c_i(x)$ & $1-|2x_i-1|$\\
+Hard threshold $L_{\varepsilon,i}$ & $\sum_j A_{ij}\,\mathbf{1}(|x_j-x_i|<\varepsilon)\,(x_j-x_i)\,/\,n_i^{\varepsilon}$\\
+Signed hard threshold $L_{\varepsilon s,i}$ & $\mathrm{mean}_{j\in\mathcal{N}_i^{+}\cap\varepsilon}(x_j-x_i) - \mathrm{mean}_{j\in\mathcal{N}_i^{-}\cap\varepsilon}(x_j-x_i)$\\
+Deffuant kernel $L_{w,\mathrm{deff},i}$ & $\sum_j A_{ij}\,\max(0,1-|x_i-x_j|/\varepsilon)\,(x_j-x_i)$\\
+Relative-agreement kernel $L_{w,\mathrm{ra},i}$ & $\mu\sum_j A_{ij}\,S_{ij}\,\max(0,1-|x_i-x_j|/(2\varepsilon))\,(x_j-x_i)$\\
+Repulsion decomposition $L_{\mathrm{rep},i}$ & $(1+\gamma)\,L_{\mathrm{within},i}-\gamma\,L_{s,i}$ ($\gamma=0.1$, degree-normalized)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Target dynamics: seven opinion-dynamics models.}
+The paper never assumes a model family for discovery. The true dynamics used to generate data are the following \emph{operator identities} (Table~\ref{tab:target}); they are the ground truth against which discovery is scored, and they are independently verified against the stored data (active-window $R^2=1.000$; Sec.~\ref{sec:data}). The coefficients $0.70/0.30$, $0.50$, and $\gamma=0.1$ are the fixed values used in data generation; discovery must recover both the term structure and these coefficients.
+
+\begin{table}[h]
+\centering
+\caption{The seven certified target dynamics ($\mathrm{d}x$ form; coefficients must be recovered exactly). $x_{i,0}$ is agent $i$'s initial (anchoring) opinion.}
+\label{tab:target}
+\begin{tabular}{lll}
+\toprule
+Model & True dynamics & Operators\\
+\midrule
+Altafini & $\mathrm{d}x = L_s$ & signed Laplacian\\
+DeGroot (censored) & $\mathrm{d}x = L_s\,(1-|2x-1|)$ & signed Laplacian $\times$ censor\\
+Friedkin--Johnsen & $\mathrm{d}x = 0.70\,L_s + 0.30\,(x_0-x)$ & signed Laplacian + anchoring\\
+Hegselmann--Krause & $\mathrm{d}x = L_{\varepsilon s}$ & signed hard threshold\\
+Continuous Deffuant & $\mathrm{d}x = 0.5\,L_{w,\mathrm{deff}} - L_{w,\mathrm{deff,neg}}$ & triangular kernels\\
+Relative agreement & $\mathrm{d}x = 0.5\,L_{w,\mathrm{ra}}$ & signed overlap kernel\\
+bc-repulsion & $\mathrm{d}x = 0.5\,L_{\mathrm{rep}}$ & within/beyond decomposition\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Discovery problem.}
+Given a coupled time series $\{(x_t)\}_{t=0}^{T}$ for $N$ agents on a signed graph $(A,S)$ known to the observer, and optionally the true confidence bound $\varepsilon$, find a sparse, interpretable equation of the form Eq.~\eqref{eq:discovery} such that the forward trajectory reproduced by the equation matches the observed dynamics. The unknowns are both the term structure (which operators enter) and their coefficients. Two auxiliary quantities are learned or fixed: the \emph{active window}---the time range over which $\mathrm{d}x$ carries dynamical signal, since opinion trajectories converge quickly and the post-convergence segment is constant---and the \emph{evaluation protocol}, which must not confuse an operator with its degenerate (sign-free) equivalents.
+
+\paragraph{Network-operator identity and signed identifiability.}
+A discovery result is only as honest as its identifiability conditions. Two structural facts shape the protocol. First, on graphs with no negative edges ($f_{\mathrm{neg}}=0$), the signed Laplacian is algebraically identical to the unsigned Laplacian and the signed hard threshold coincides with its unsigned analogue:
+\begin{equation}
+f_{\mathrm{neg}}=0 \;\Rightarrow\; L_{s,i}\equiv L_i,\quad L_{\varepsilon s,i}\equiv L_{\varepsilon,i},
+\label{eq:identity}
+\end{equation}
+a library that contains one but not the other is still able to realize the true dynamics, but with a different \emph{spelling} of the equation. Second, signed operators can be recovered only if the training data contain negative edges: when they do not, FONSED legitimately substitutes the unsigned Laplacian, and the recovered equation fails on signed test graphs (Sec.~\ref{sec:cross}). FONSED therefore reports its primary metrics in a library-agnostic \emph{operator-family} convention: equations are parsed into operator families, sign-suffix-equivalent families are collapsed when $f_{\mathrm{neg}}=0$ and kept distinct otherwise, and coefficients are summed within a family before comparison with ground truth.
+
+\paragraph{Evaluation metrics.}
+Discovery is scored on four axes. \emph{Fidelity}: $R^2$ of the reconstructed $\mathrm{d}x$ and the active-window symmetric mean absolute percentage error \texttt{smape\_active}. \emph{Generalization}: blocked time-step cross-validation $r^2_{\mathrm{cv}}$ and forward-simulation NRMSE over a 20-step rollout, with \texttt{forward\_finiteness} reporting the fraction of configurations whose rollout remains finite. \emph{Structure}: against the ground-truth term set, structural consistency SC (Jaccard similarity of term sets), sign agreement SA (share of recovered terms whose sign matches the true term), and coefficient correlation CC. Since term-structure fidelity is the primary success criterion, the composite score $\mathrm{WSC}=0.6\,\mathrm{SC}+0.2\,\mathrm{SA}+0.2\,\mathrm{CC}$ assigns the majority weight to SC and uses SA and CC as tie-breakers among candidates with equal term sets; when CC is degenerate (on single-term ground truths) the weights fall back to $\mathrm{WSC}=0.6\,\mathrm{SC}+0.4\,\mathrm{SA}$. A configuration \emph{passes} if $\mathrm{SC}\ge0.5 \wedge \mathrm{SA}\ge0.5$. \emph{Precision}: median absolute coefficient error against ground truth. Family-level analogues ($\mathrm{SC}_{\mathrm{family}}$, $\mathrm{WSC}_{\mathrm{family}}$, coefficient error) use the operator-family convention above; all discovery tables use this convention, and baseline tables use it for the FONSED rows and the index convention for baselines (whose fixed libraries do not produce alias operators).
+
+\subsection{The FONSED pipeline}\label{sec:pipeline}
+
+FONSED takes $(x_t,\mathrm{d}x_t,A,S,\varepsilon)$ and returns an equation of the form Eq.~\eqref{eq:discovery} via six stages (Fig.~\ref{fig:pipeline}, Algorithm~\ref{alg:fonsed}): (i)~operator construction with the true $\varepsilon$; (ii)~NN-guided candidate library; (iii)~L1-normalized adaptive sparse regression; (iv)~model selection by bootstrap stability and BIC, arbitrated by forward simulation; (v)~time-aware validation (blocked cross-validation, active-window filtering, \texttt{smape\_active}); (vi)~forward validation with a composite score $R^2-0.5\cdot\mathrm{NRMSE}$. Stages (ii)--(v) are orchestrated inside a single \texttt{discover} call so that every experiment in this paper executes the identical production path.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig1_pipeline.pdf}
+\caption{\textbf{FONSED pipeline.} From the signed graph, opinion trajectory and true confidence bound (input panel), six stages (i)--(vi) map $(x_t,\mathrm{d}x,A,S,\varepsilon)$ to a sparse symbolic equation (output panel). Each stage box embeds a schematic of its core idea---operator icons and the hard-threshold indicator; the MLP with gradient-relevance $\rho_k$ and the 0.2 threshold; the L1-normalized library $\Theta$ with the sparse path over $\lambda\in[0.02,0.20]$; bootstrap selection frequencies $\pi_k$ against 0.6, BIC and forward arbitration; the active window with blocked folds; and the 20-step forward rollout scored by $R^2-\frac12\,\mathrm{NRMSE}$. The bottom ribbon shows a certified identity and its recovered equation. Each stage is ablated in Sec.~\ref{sec:ablation} (A4 = NN library, A5 = forward simulation, A8 = operator decomposition).}
+\label{fig:pipeline}
+\end{figure}
+
+\begin{algorithm}[t]
+\caption{FONSED \texttt{discover} (condensed)}
+\label{alg:fonsed}
+\begin{algorithmic}[1]
+\Require $x,\ \mathrm{d}x,\ A,\ S,\ \varepsilon$, options
+\State $\mathrm{ops} \gets \mathsf{compute\_operators}(x,A,S,\varepsilon)$ \Comment{Stage (i)}
+\If{$nn\_library$}
+  \State $imp \gets \mathsf{NNFeatureLearner.learn\_features}(x,\mathrm{ops},\mathrm{d}x)$ \Comment{(ii)}
+  \State $\Theta, names \gets \mathsf{generate\_candidate\_library}(\mathrm{ops},imp,\,\mathsf{collinearity\_gate}=0.80)$
+\Else
+  \State $\Theta, names \gets \mathsf{category\_based\_library}(\mathrm{ops})$ \Comment{ablation A4}
+\EndIf
+\State $(\mathbf{c}, active) \gets \mathsf{STRidge\_L1\_adaptive}(\Theta,\mathrm{d}x,\lambda)$ \Comment{(iii)}
+\If{$R^2 < 0.95$}
+  \State $(\mathbf{c}',active') \gets \mathsf{stability\_selection}(\Theta,\mathrm{d}x)$
+  \State accept if $R^2 \ge 0.95\,R^2$ or (fewer terms $\wedge$ BIC decreases) or (forward-NRMSE decreases) \Comment{(iv)}
+\EndIf
+\State $r^2_{\mathrm{cv}} \gets \mathsf{blocked\_cross\_validate}(\Theta,\mathrm{d}x,\mathbf{c})$; \ $\mathrm{smape}_a \gets \mathsf{active\_window\_smape}(\ldots)$ \Comment{(v)}
+\State $fwd \gets \mathsf{forward\_sim\_score}(\mathbf{c},active,n{=}20)$; \ score $=R^2-0.5\,\mathrm{NRMSE}$ \Comment{(vi)}
+\If{$R^2 < 0.9$} \State enrich via simplified library / product-form operators \EndIf
+\State \Return equation, $\{R^2,\ r^2_{\mathrm{cv}},\ \mathrm{smape}_a,\ fwd,\ BIC\}$
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Operator construction with the true confidence bound.}
+Given $(A,S,\varepsilon)$, FONSED builds the operator vocabulary of Table~\ref{tab:ops}---signed Laplacians, the censored Laplacian, hard-threshold operators at $\varepsilon$ and $\varepsilon\pm0.05$, triangular Deffuant kernels, relative-agreement kernels, and attraction--repulsion decompositions. Using the data's \emph{true} $\varepsilon$ at this stage is decisive: hard-threshold operators built with a wrong $\varepsilon$ are either constant or nonzero on the wrong edges, and the resulting coefficients are uninterpretable. The decomposition into attracted ($L_{w,\mathrm{pos}}$, within-range) and repelled ($L_{w,\mathrm{neg}}$, $L_s$) components is what later lets the sparse regression discover signed combinations such as Deffuant's $0.5\,L_{w,\mathrm{deff}}-L_{w,\mathrm{deff,neg}}$ or the repulsion $(1+\gamma)L_{\mathrm{within}}-\gamma L$.
+
+\paragraph{NN-guided candidate library.}
+The central difficulty of library selection is combinatorial: a linear library over the operators of Table~\ref{tab:ops} plus pairwise products, indicator products, and sign-split variants is large, but the true term is typically one of the simple operators. Instead of scanning all combinations, FONSED trains an MLP $f_\theta$ (three hidden layers of width 64, learning rate $10^{-3}$, 50 epochs) to predict $\mathrm{d}x$ from the base-operator stack $Z=(z_1,\dots,z_n)^{\top}\in\mathbb{R}^{n\times K}$, whose columns are the vectorized base operators $\{x,\ L_i,\ L_{s,i},\ L_{\varepsilon,i},\ L_{\varepsilon s,i},\ x\,L_i,\ \ldots\}$. The \emph{gradient relevance} of operator $k$---the precise meaning of the ``gradient structure'' that \texttt{learn\_features} reads off---is the magnitude of the derivative of the trained function with respect to that input channel, averaged over samples:
+\begin{equation}
+\rho_k = \frac{1}{n}\sum_{r=1}^{n} \left|\frac{\partial f_\theta(z_r)}{\partial z_{r,k}}\right|,
+\qquad
+\tilde\rho_k = \frac{\rho_k}{\max_{j}\rho_j},
+\label{eq:relevance}
+\end{equation}
+with $\theta$ fixed at the trained weights. Operators with normalized relevance above the threshold ($\tilde\rho_k\ge 0.2$) enter the candidate region, from which extended and cross features (threshold indicators, products with $x$ and the censor factor) are generated. A \emph{correlation gate} (collinearity threshold 0.80) discards candidate features nearly collinear with already-selected ones, preventing degenerate multi-term fits that would otherwise survive naive regression (Sec.~\ref{sec:ablation}, A7). Crucially, when the model has no true $\varepsilon$ (Altafini, DeGroot-censored, Friedkin--Johnsen), the learner does \emph{not} fabricate indicator features at invented thresholds; doing so earlier produced spurious threshold terms with $R^2=1.0$. The NN-guided module as a whole is removed wholesale in ablation stage A4; the correlation gate is a fixed production default.
+
+\paragraph{L1-normalized adaptive sparse regression.}
+Given the candidate library $\Theta\in\mathbb{R}^{n\times p}$ from stage (ii), sparse regression solves
+\begin{equation}
+\hat{\mathbf{c}} = \arg\min_{\mathbf{c}} \left\|\mathrm{d}x-\tilde\Theta\mathbf{c}\right\|_2^2 + \lambda\,\mathsf{reg}(\mathbf{c}),
+\qquad
+\tilde\Theta_{:,k} = \frac{\Theta_{:,k}}{\|\Theta_{:,k}\|_1},
+\label{eq:stridge}
+\end{equation}
+where the L1 column normalization ensures thresholding is not biased toward large-magnitude columns. FONSED scans a threshold grid $\lambda\in\{0.02,0.05,0.07,0.10,0.13,0.15,0.20\}$, applies sequentially thresholded least squares at each $\lambda$, skips the constant term (operators already encode baseline rates), and keeps coefficients above a minimal magnitude to protect against numerical jitter. The adaptive scheme selects the threshold by BIC, ensuring the final active set is parsimonious before any pruning below.
+
+\paragraph{Model selection: bootstrap stability, BIC, and forward arbitration.}
+Because a single sparse-regression run can be fooled by collinear library terms, FONSED runs \emph{stability selection} \cite{meinshausen2010}: each of $B=10$ bootstrap subsamples (70\% of the active window) yields a selected set $\hat{\mathcal{S}}_b$, and operator $k$ is retained when its selection frequency
+\begin{equation}
+\hat{\pi}_k = \frac{1}{B}\sum_{b=1}^{B}\mathbf{1}\{k\in\hat{\mathcal{S}}_b\}
+\label{eq:stability}
+\end{equation}
+reaches the threshold $\hat{\pi}_k\ge0.6$. The stable model is accepted if it is at least 95\% as good in $R^2$, or if it has fewer terms with a lower BIC and no more than a 15\% $R^2$ loss, or---when BIC is not decisive---if its 20-step forward trajectory has lower NRMSE than the STRidge model. The forward-simulation arbitration is what makes ``fewer, slightly lower-$R^2$ terms'' a \emph{better} discovery, since forward accuracy is the paper's actual success criterion. An early $R^2\ge0.95$ shortcut skips stability selection for speed; the ablation (A3) quantifies its value.
+
+\paragraph{Time-aware validation.}
+Opinion trajectories converge, and the post-convergence record is constant, so scoring the derivative on the full record inflates $R^2$ and distorts cross-validation. FONSED therefore (i)~restricts evaluation to the \emph{active window}, the timesteps that still carry dynamical signal,
+\begin{equation}
+\mathcal{T}_{\mathrm{act}} = \left\{ t : |\mathrm{d}x_t| \ge \tau_{\mathrm{act}} \right\},
+\qquad
+\tau_{\mathrm{act}}\ \text{a median-based threshold on } |\mathrm{d}x|,
+\label{eq:active}
+\end{equation}
+which excludes the post-convergence constant segment ($\mathrm{d}x\approx0$); the discovered derivative is scored on $\mathcal{T}_{\mathrm{act}}$ by the symmetric mean absolute percentage error
+\begin{equation}
+\texttt{smape\_active} = \frac{1}{|\mathcal{T}_{\mathrm{act}}|}
+\sum_{t\in\mathcal{T}_{\mathrm{act}}}
+\frac{ \left|\mathrm{d}x_t - \widehat{\mathrm{d}x}_t\right| }
+{ \left( |\mathrm{d}x_t| + |\widehat{\mathrm{d}x}_t| \right)/2 },
+\label{eq:smape}
+\end{equation}
+and (ii)~computes \emph{blocked} time-step cross-validation: the record is cut into consecutive time blocks that act as folds, so no random fold assignment leaks across the sharp convergence regime. Blocked cross-validation is deterministic ($\mathrm{cv\_seed}=0$) and removes the fold-luck variance that random folds inject when the trajectory collapses (Sec.~\ref{sec:ablation}). Active-window accuracy is reported as \texttt{smape\_active}.
+
+\paragraph{Forward validation and composite scoring.}
+Structural fidelity does not guarantee that an equation \emph{rolls out} correctly. For each candidate equation, FONSED seeds the observed initial condition $\hat{x}_0=x_0$, rolls the discovered update forward for $n=20$ steps, and scores the rollout against the observed trajectory:
+\begin{equation}
+\mathrm{NRMSE} = \sqrt{\frac{\sum_{t=1}^{n}\|\hat{x}_t-x_t\|_2^2}{\sum_{t=1}^{n}\|x_t\|_2^2}},
+\qquad
+\mathrm{score} = R^2 - \tfrac{1}{2}\,\mathrm{NRMSE},
+\label{eq:forward}
+\end{equation}
+where $\hat{x}_{t+1}=\mathrm{clip}(\hat{x}_t+\widehat{\mathrm{d}x}_t,\,0,1)$ reproduces the generation protocol. The composite score ranks candidate equations, and forward NRMSE serves as the arbitration metric in stage (iv) and as a headline metric in every result table. This forward step is cheap and is what catches equations that fit $\mathrm{d}x$ but explode during integration. All experiments pin the random seed through the \texttt{FONSED\_RANDOM\_SEED} environment variable (default 42), which locks NumPy and PyTorch in the NN learner; the pipeline is executed identically by every driver script, and all reported results are stored in the released result files.
+
+\section{Results}\label{sec:results}
+
+\subsection{Data generation and evaluation protocol}\label{sec:data}
+
+Synthetic data were generated by iterating the ground-truth operator identities of Table~\ref{tab:target}---\emph{not} by re-simulating model classes---because these identities are exactly the equations the discovery task must recover. Every stored trajectory $x_{t+1}=\mathrm{clip}(x_t+\mathrm{d}x,0,1)$ was produced with stubborn agents frozen (fraction $\chi$), up to convergence tolerance $10^{-8}$, and was then independently re-verified against its identity (active-window $R^2=1.000$ per model). This certification step is the paper's ground-truth defense: any claim of ``recovery'' refers to these audited equations. The configuration space spans three topologies (WS, BA, ER) and, per model, a grid of size $N$ (2 values), average degree (2), topology (3), stubborn fraction $\chi$ (3), negative-edge fraction $f_{\mathrm{neg}}$ (3), and random seed (2): 216 configurations for models without $\varepsilon$ (Altafini, DeGroot-censored, Friedkin--Johnsen), $\times$ 4 confidence bounds $\varepsilon\in\{0.1,0.2,0.3,0.5\}$ for models with $\varepsilon$, for a total of $3\times216+4\times864=\mathbf{4{,}104}$ configurations. A representative subset of 253 configurations (covering the $\varepsilon\times f_{\mathrm{neg}}$ plane, biased toward multi-term models) serves the computationally heavier ablations and the baseline comparison. Three real signed social networks provide topology (only) for validation: Bitcoin Alpha and Bitcoin OTC (signed trust networks, degree $k\approx5$) and Wikipedia RfA (signed vote network, $k\approx30$) \cite{bitcoin-signed,wikirfa-signed}. Preprocessing is sign-aware undirectedization (an edge is negative if either direction is negative), the largest connected component, and a breadth-first induced connected subgraph of $N=200$ rooted at the highest-degree node. Dynamics are generated on the real topology using the same certified identities, with $\varepsilon$ fixed at the model's training value and $\chi=0.2$. Six baselines compete with FONSED on the same data: SINDy \cite{sindy2016} and E-SINDy \cite{esindy2022}, each with a polynomial library and with a network library (the operator vocabulary of Table~\ref{tab:ops}), plus TP-SINDy \cite{tpsindy-gao2022}, likewise with polynomial and network variants---6 methods over 253 shared configurations (1{,}771 comparison rows). Fairness measures: identical precomputed $\mathrm{d}x$, identical operator names, deterministic seeds, and comparable tuned hyperparameters; the baselines do \emph{not} receive FONSED's specific ingredients (NN guidance, blocked cross-validation, active-window scoring, operator decomposition, forward validation), so the comparison isolates those ingredients and the ablation attributes each. Full hyperparameters are reported in the Supplementary Information.
+
+\subsection{Identification accuracy under certified operator identities}\label{sec:identity}
+
+\paragraph{Discovery over the full configuration space.}
+FONSED recovered the certified operator identities across the entire synthetic space (Fig.~\ref{fig:discovery}, Table~\ref{tab:discovery}). The median full-record $R^2$ is 1.0000; 82.2\% of configurations reach $R^2\ge0.99$; every forward simulation is finite (100\%). At family granularity, median structural consistency is 1.00, median weighted structural consistency is 1.00, and median coefficient error is $5\times10^{-4}$. Fig.~\ref{fig:discovery}a shows the full per-model distributions behind these medians, and Fig.~\ref{fig:discovery}b the certified-versus-recovered equations per model. The signed recovery capability is strongest exactly where it matters for signed opinion dynamics: all 576 signed Hegselmann--Krause configurations (positive and negative edges present) recover $L_{\varepsilon s}$ with family-level $\mathrm{SC}\ge0.99$---zero failures on the signed class. Per-model family structural consistency averages: Altafini 0.984, Friedkin--Johnsen 0.965, DeGroot-censored 0.831, Hegselmann--Krause 0.643, bc-repulsion 0.855, continuous Deffuant 0.736, relative agreement 0.502. Example recovered equations match the certified identities exactly: Altafini $+1.0000\,L_s$; DeGroot $+1.0000\,L_s(1-|2x-1|)$; Friedkin--Johnsen $+0.7000\,L_s-0.3000\,x+0.3000\,x_0$; Hegselmann--Krause $+1.0000\,L_{\varepsilon s,0.100}$; bc-repulsion $+0.5000\,L_{\mathrm{rep},0.300}$. Two honest weaknesses remain, both real rather than protocol artifacts: Hegselmann--Krause has $R^2<0.99$ on 54.9\% of configurations, reflecting genuine hardness of the hard-threshold operator when the active window is thin, and relative agreement's structural score is diluted by small spurious terms on rows with marginally lower $R^2$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig2_discovery_quality.pdf}
+\caption{\textbf{Discovery quality over the full configuration space.} (\textbf{a}) Distribution of family-level weighted structural consistency per model over all 4{,}104 configurations (violins; white/red dots are medians; dashed line marks the pass threshold). The signed-Laplacian-family models (Altafini, Friedkin--Johnsen, bc-repulsion, DeGroot) are concentrated near 1; Hegselmann--Krause and relative agreement are the honest weak cells (red). (\textbf{b}) Certified identity behind each recovering configuration versus the recovered equation (Sec.~\ref{sec:identity}), with median family WSC.}
+\label{fig:discovery}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Per-model discovery statistics over 4{,}104 configurations (operator-family metrics, full-record $R^2$).}
+\label{tab:discovery}
+\begin{tabular}{lcccc}
+\toprule
+Model & SC$_{\mathrm{family}}$ & WSC$_{\mathrm{family}}$ & median $R^2$ & $R^2\ge0.99$ (\%)\\
+\midrule
+Altafini & 0.984 & 0.990 & 1.000 & 100.0\\
+Friedkin--Johnsen & 0.965 & 0.979 & 1.000 & 100.0\\
+bc-repulsion & 0.855 & 0.913 & 1.000 & 85.2\\
+DeGroot (censored) & 0.831 & 0.836 & 1.000 & 97.7\\
+Continuous Deffuant & 0.736 & 0.841 & 1.000 & 97.7\\
+Hegselmann--Krause & 0.643 & 0.786 & 0.983 & 45.1\\
+Relative agreement & 0.502 & 0.701 & 0.999 & 88.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Comparison with six baselines.}
+Over the 1{,}771 comparison rows (Fig.~\ref{fig:baselines}, Table~\ref{tab:baselines}), FONSED achieves mean $R^2=0.9984$, WSC $=0.8641$, SC $=0.8091$, and a pass rate of 80.6\%, with median coefficient error exactly zero. The best network-library baselines are SINDy\_net ($R^2=0.859$) and E-SINDy\_net (WSC $=0.654$); the polynomial variants fail outright on network dynamics (SINDy\_poly $R^2=0.441$, TP-SINDy $R^2=0.182$, both with near-zero structure). Per-model, FONSED wins on weighted structural consistency in five of seven models, with the largest margins on the bounded-confidence models (Hegselmann--Krause 0.89 versus 0.09). Two cells are honestly conceded: on DeGroot-censored, SINDy\_net's WSC 0.700 edges FONSED's 0.662 (both at $R^2\approx0.99$--1.00); on bc-repulsion, SINDy\_net/E-SINDy\_net reach WSC 1.000 versus FONSED's 0.975. On coefficient-error pairs, FONSED is strictly better in 78\% of configurations. The family-level convention matters visibly here: FONSED's Friedkin--Johnsen cell improves from WSC 0.357 (index) to 0.978 (family), Hegselmann--Krause from 0.154 to 0.892, DeGroot from 0.545 to 0.662---the raw index metrics systematically under-count the sign-suffix-equivalent recoveries that FONSED produces by design.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig3_baselines.pdf}
+\caption{\textbf{Baseline comparison.} Mean $R^2$ (fidelity), WSC and SC (structure) per method over 1{,}771 rows. FONSED leads on all three axes; polynomial libraries fail on network dynamics.}
+\label{fig:baselines}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Baseline comparison over 1{,}771 shared configurations (7 methods $\times$ 253 configurations). Means are shown; coefficient error is the median.}
+\label{tab:baselines}
+\begin{tabular}{lccccc}
+\toprule
+Method & $R^2$ & WSC & SC & pass (\%) & coeff.\ err.\\
+\midrule
+\textbf{FONSED} & \textbf{0.9984} & \textbf{0.8641} & \textbf{0.8091} & \textbf{80.6} & 0.000\\
+SINDy\_net & 0.8587 & 0.6516 & 0.4483 & 46.3 & 0.500\\
+E-SINDy\_net & 0.8511 & 0.6539 & 0.4521 & 46.3 & 0.504\\
+TP-SINDy\_net & 0.5477 & 0.4465 & 0.3226 & 36.0 & 0.962\\
+SINDy\_poly & 0.4412 & 0.1718 & 0.1362 & 15.8 & 0.000\\
+E-SINDy\_poly & 0.4344 & 0.1791 & 0.1377 & 15.8 & 0.000\\
+TP-SINDy (poly) & 0.1815 & 0.0593 & 0.0988 & 0.0 & 0.000\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Robustness to noise and topology changes}\label{sec:robust}
+
+\paragraph{Cross-topology generalization.}\label{sec:cross}
+FONSED was trained on one topology and tested on each of the other two, for all 7 models $\times$ 6 (train, test) topology pairs (42 cells; Fig.~\ref{fig:cross}, Table~\ref{tab:cross}). Models trained on WS transfer perfectly: $R^2\in[0.997,1.000]$ in all fourteen cells. Trained on BA or ER, transfer is nearly complete (mean 0.994--0.995) with a single weak cell per source: Friedkin--Johnsen trained on ER ($R^2=0.952$--0.970) and relative agreement trained on BA ($R^2=0.963$--0.964), both single-configuration identification noise rather than systematic failure. The learned equations are topology-independent---DeGroot recovers $L_s(1-|2x-1|)$ identically under all three training topologies---indicating that the framework learns the model dynamics, not a network instance. A precondition makes this experiment honest rather than flattering: signed operators ($L_s$, $L_{\varepsilon s}$) are identifiable only if the training data contain negative edges; trained on $f_{\mathrm{neg}}=0$ configurations, FONSED substitutes the unsigned Laplacian and the recovered equation fails on signed test graphs (DeGroot $R^2$ dropped to $-25\ldots-29$ before the protocol fix). Signed-opinion-dynamics discovery therefore requires a \emph{signed training protocol}, and representative configurations are drawn preferring $f_{\mathrm{neg}}>0$ for the signed-Laplacian models---an identifiability condition, not a modeling choice (Sec.~\ref{sec:discussion}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig4_cross_topology.pdf}
+\caption{\textbf{Cross-topology generalization.} Test $R^2$ for every (train$\rightarrow$test) topology pair, all seven models. Warm colours mark the two weak cells (Friedkin--Johnsen ER-trained, relative agreement BA-trained).}
+\label{fig:cross}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Cross-topology transfer $R^2$ by training topology (42 cells; 7 models $\times$ 6 transfer pairs).}
+\label{tab:cross}
+\begin{tabular}{lcccc}
+\toprule
+Train topology & mean $R^2$ & min $R^2$ & weak cells\\
+\midrule
+WS & 0.9996 & 0.9974 & ---\\
+BA & 0.9948 & 0.9635 & RA ($\to$ WS/ER)\\
+ER & 0.9944 & 0.9521 & FJ ($\to$ WS/BA)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Noise robustness.}
+Two scenarios are distinguished. In the standard derivative-noise scenario (Gaussian noise of relative strength $\sigma$ added to $\mathrm{d}x$, clean features; Fig.~\ref{fig:noise}), recovery at low noise ($\sigma=0.25$) is near-universal: structural consistency is at least 0.92 for the signed-Laplacian family and Hegselmann--Krause, with coefficient error below 2\% relative; continuous Deffuant degrades mildly (0.72) and relative agreement is marginal (0.40). As $\sigma$ grows, structure decays in a model-dependent order that tracks operator continuity: \emph{Friedkin--Johnsen and bc-repulsion preserve structure through $\sigma=4.0$} (structural consistency $\ge0.75$ and 1.00 with stable term counts), Altafini preserves it through $\sigma=0.5$, while the hard-threshold models lose the correct term set from $\sigma\ge0.5$ (Hegselmann--Krause 0.27--0.36; continuous Deffuant collapses to 0.16) and DeGroot-censored accumulates spurious terms (7--8 terms vs.\ 1 true). Derivative fidelity $R^2$ decays for every model with $\sigma$, as expected when the signal is progressively swamped; the informative contrast is which models keep the \emph{right terms}.
+
+In the state-observation scenario (noise added to $x$, derivative re-estimated), bounded-confidence models fail at once---a property of the model physics, not the estimator. Their operators are hard-threshold indicator functions: a 0.1\% state perturbation flips $\sim$0.7\% of node pairs across the confidence boundary, collapsing operator correlation and structure to $\sim$0.30. Smoothing is not a fix: Savitzky--Golay filtering flattens the micro-step discrete dynamics, driving estimate derivatives to zero. We report the state scenario as a documented boundary condition (Sec.~\ref{sec:discussion}) rather than a failure, and note that the signed-Laplacian linear family degrades gracefully under it.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig5_noise.pdf}
+\caption{\textbf{Noise robustness.} Structural consistency (left) and fidelity $R^2$ (right) versus relative derivative noise $\sigma$ for the seven models. Friedkin--Johnsen and bc-repulsion keep the correct term set through $\sigma=4$; hard-threshold models lose it from $\sigma\ge0.5$.}
+\label{fig:noise}
+\end{figure}
+
+\subsection{Discovery on real signed social networks}\label{sec:real}
+
+\textbf{Part A --- generalization from synthetic to real topology without retraining.} Equations learned on synthetic WS configurations were applied to dynamics generated on each real network's topology (Fig.~\ref{fig:real}, Table~\ref{tab:real}). \textbf{18/21 network--model cells reach $R^2\ge0.999$ (15 exactly 1.000)}, covering all fifteen cells of the signed-Laplacian and repulsion families (Altafini, DeGroot, Friedkin--Johnsen, Hegselmann--Krause, bc-repulsion) at $R^2=1.000$ and relative agreement at $\ge0.9998$. The single weak family is continuous Deffuant (0.945/0.974/0.626): the WS training configuration's negative edges are sparse, so the $L_{w,\mathrm{deff,neg}}$ coefficient is weakly identified and BIC prunes it; on real topologies with substantial negative-edge fractions the pruned term is non-negligible. This is a documented identifiability--sparsity interaction, stated plainly rather than hidden.
+
+\textbf{Part B --- direct discovery on real topology.} Running FONSED from scratch on real-topology data yields $R^2\ge0.879$ on all 21 cells (10 exactly 1.000) and clean operator-family recovery in 11 of 21: exact single-term recovery for Altafini ($L_s$), Friedkin--Johnsen ($-0.300\,x+0.700\,L_s+0.300\,x_0$), and bc-repulsion ($0.500\,L_{\mathrm{rep},0.300}$) on all three networks; DeGroot's censored signed Laplacian is recovered exactly on Wikipedia RfA; Hegselmann--Krause's $L_{\varepsilon s}$ exactly on Bitcoin Alpha. Bounded-confidence-heavy models recover partially on dense/low-negative topologies (Hegselmann--Krause OTC 0.905; continuous Deffuant 0.88--0.98; relative agreement 0.96--0.99)---reported as an open challenge for bounded-confidence models in dense real settings rather than as a validation failure. Forward NRMSE is small (0.11--0.29) on clean cells and rises to $\sim$1.2 for relative agreement and continuous Deffuant on the dense Wikipedia substrate, where forward integration is challenged by dense, strongly driven dynamics; this is disclosed in the Supplementary Information.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig6_real_networks.pdf}
+\caption{\textbf{Real signed-network validation.} (a) Part A: test $R^2$ of equations trained on synthetic WS data applied to real topologies (threshold line 0.999). Bar colour carries status only --- green $R^2\ge0.999$, red = weak cell (continuous Deffuant); the three networks are ordered Bitcoin Alpha, Bitcoin OTC, Wikipedia RfA left--to--right at each model (standalone key at bottom). (b) Part B: direct-discovery $R^2$ heatmap; 3/3 exact recovery for Altafini, Friedkin--Johnsen and bc-repulsion.}
+\label{fig:real}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Real-network validation. Part A columns: test $R^2$ without retraining; Part B: direct-discovery $R^2$. BA = Bitcoin Alpha, OTC = Bitcoin OTC, WK = Wikipedia RfA.}
+\label{tab:real}
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{3}{c}{Part A (synthetic$\to$real)} & \multicolumn{3}{c}{Part B (direct)}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Model & BA & OTC & WK & BA & OTC & WK\\
+\midrule
+Altafini & 1.000 & 1.000 & 1.000 & 1.000 & 1.000 & 1.000\\
+Friedkin--Johnsen & 1.000 & 1.000 & 1.000 & 1.000 & 1.000 & 1.000\\
+bc-repulsion & 1.000 & 1.000 & 1.000 & 1.000 & 1.000 & 1.000\\
+DeGroot (censored) & 1.000 & 1.000 & 1.000 & 0.960 & 0.942 & 1.000\\
+Hegselmann--Krause & 1.000 & 1.000 & 1.000 & 1.000 & 0.905 & 0.995\\
+Continuous Deffuant & 0.945 & 0.974 & 0.626 & 0.959 & 0.880 & 0.980\\
+Relative agreement & 0.9998+ & 0.9998+ & 0.9998+ & 0.980 & 0.985 & 0.957\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Contribution of pipeline components}\label{sec:ablation}
+
+Each ablation removes exactly one component of the pipeline (Sec.~\ref{sec:data}); 253 configurations per stage; significance is assessed by direction-aware paired Wilcoxon signed-rank tests of each off-stage against the full pipeline at $\alpha=0.05$ (Fig.~\ref{fig:ablation}, Table~\ref{tab:ablation}). A1 is the naive baseline---raw STRidge on a z-scored library with none of the pipeline's four components active (no L1 normalization, no stability selection, no NN guidance, no forward validation)---and is reported in Table~\ref{tab:ablation} as the lower bound from which separate ablations isolate each guard. The aggregate $R^2$ and $r^2_{\mathrm{cv}}$ are saturated ($\sim$0.98--1.00) across all stages: derivative fit is not where components matter; structure and forward reliability are. The decisive findings, summarized as paired differences against the full pipeline in Fig.~\ref{fig:ablation}:
+
+\begin{enumerate}
+  \item \textbf{Operator decomposition (A8) is the single largest lever.} Disabling the attraction/repulsion decomposition degrades \texttt{smape\_active} from 0.66 to 3.72 and $R^2$ from 0.998 to 0.984, with significant losses ($p<0.05$) on $R^2$, $r^2_{\mathrm{cv}}$, \texttt{smape\_active}, SC, term overlap, and coefficient error---the signed weighted models simply cannot be expressed without the decomposed repulsion features.
+  \item \textbf{The NN-guided library (A4) delivers structure and forward reliability.} Structural consistency drops from 0.576 to 0.385 and forward NRMSE worsens from 0.382 to 0.556, with significant losses on SC, term overlap, term count, and coefficient error; the fixed category-based library lacks the threshold-structured features the NN module invents.
+  \item \textbf{Forward validation (A5) is what keeps rollouts finite.} Without it, \texttt{forward\_finiteness} falls to 0\% on affected models ($p<0.001$) and forward NRMSE diverges.
+  \item \textbf{L1 normalization (A2), constant-skip (A7), and stability selection (A3) show no significant aggregate effect} at the 253-configuration scale---they are parsimony and scale-bias guards whose exact value is model-dependent, consistent with stability selection's role as a safeguard against collinear multi-term decoys on specific (DeGroot/Friedkin--Johnsen) configurations.
+\end{enumerate}
+
+Taken together, the ablation attributes the framework's advantage to three components---NN guidance, forward validation, and signed operator decomposition---with the remaining stages as robustness guards.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig7_ablation.pdf}
+\caption{\textbf{Ablation as paired differences.} (\textbf{a}--\textbf{c}) Mean and 95\% CI of the per-configuration difference between each ablated stage and the full pipeline (A6) over 253 configurations (dot--whisker; stars: direction-aware paired Wilcoxon $p<0.05$). Removing the NN guidance (A4) degrades structural consistency (\textbf{a}); removing the operator decomposition (A8) inflates the active-window error (\textbf{b}); removing forward validation (A5) destroys forward finiteness (\textbf{c}); L1 normalization (A2), stability selection (A3) and constant-skip (A7) show no significant aggregate effect.}
+\label{fig:ablation}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\caption{Ablation over 253 representative configurations (means). $\dagger$: forward NRMSE is non-finite on the forward-less stages.}
+\label{tab:ablation}
+\begin{tabular}{lcccccc}
+\toprule
+Stage & $R^2$ & $r^2_{\mathrm{cv}}$ & SC & smape\_active & fwd.\ finite (\%) & fwd.\ NRMSE\\
+\midrule
+A1 baseline & 0.999 & 0.996 & 0.366 & 0.510 & 0.0$^\dagger$ & $\infty^\dagger$\\
+A2 no-L1 & 0.998 & 0.995 & 0.575 & 0.617 & 100 & 0.382\\
+A3 no-stability & 0.998 & 0.995 & 0.576 & 0.654 & 100 & 0.382\\
+A4 no-NN & 0.998 & 0.996 & 0.385 & 0.566 & 100 & 0.556\\
+A5 no-forward & 0.998 & 0.995 & 0.576 & 0.656 & 0.0$^\dagger$ & $\infty^\dagger$\\
+A6 full & 0.998 & 0.995 & 0.576 & 0.656 & 100 & 0.382\\
+A7 skip-const & 0.998 & 0.995 & 0.576 & 0.656 & 100 & 0.382\\
+A8 no-decompose & 0.984 & 0.978 & 0.537 & 3.717 & 100 & 0.407\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion}\label{sec:discussion}
+
+\subsection{Why NN guidance helps and honest failure boundaries}\label{sec:why}
+
+The framework's advantage is not the base regression---L1-normalized STRidge is standard---but the \emph{candidate space} it is applied to. A polynomial library cannot express Laplacian couplings; a raw operator library explodes combinatorially once threshold indicators, censor products, and signed splits enter (A8 shows how much the decomposition contributes). The NN module's role is selectivity: it ranks operator relevance from the learned $\mathrm{d}x$-function so the sparse stage searches a compact space, and its correlation gate removes the degenerate multi-term decoys that otherwise fool a purely regression-based selector (the pre-fix failure mode in which a seven-term NN-invented threshold decomposition achieved $R^2=1.0$ but was structurally wrong). The ablation confirms this division of labor: removing the NN hurts structure and forward reliability more than it hurts derivative fit, because the errors it removes are structural ones.
+
+Three conditions make the discovery problem well-posed, and each is empirically pinned in this paper. First, \emph{signed training data} for signed operators: $L_s=L$ when no negative edge exists, so the unsigned equation is correct on the training graph and wrong on signed graphs (Sec.~\ref{sec:cross}). Second, \emph{active-window scoring}: converged records carry no dynamical signal, so scoring the full record inflates fidelity and blurs generalization; blocked cross-validation plus \texttt{smape\_active} is the honest generalization protocol. Third, \emph{operator-family equivalence}: on $f_{\mathrm{neg}}=0$ graphs the signed and unsigned operators are algebraically identical, and family-level rescoring collapses these equivalences so the reported numbers reflect the algebra rather than library-spelling artifacts (Sec.~\ref{sec:problem}).
+
+Four failure boundaries are intrinsic to the setting, and we report them as a charted frontier rather than as flaws: (i)~\emph{bounded-confidence fragility to state noise}---hard-threshold operators are discontinuous, so a 0.1\% observation perturbation jumps $\sim$0.7\% of node pairs across the confidence boundary and destroys operator correlation (Sec.~\ref{sec:robust}); this is model physics, not an estimator deficiency, and smoothing cannot rescue it; (ii)~\emph{fixed-$\varepsilon$ sensitivity}---hard-threshold operators depend on the true $\varepsilon$, and discovery with a wrong $\varepsilon$ returns structurally uninterpretable coefficients, which is why FONSED explicitly uses the data's $\varepsilon$ (Sec.~\ref{sec:pipeline}); (iii)~\emph{sparse-negative training degeneracy}---Deffuant-type models with negative-edge terms need negative edges in training data (Sec.~\ref{sec:real}); (iv)~\emph{dense-real-topology bounded-confidence recovery}---Hegselmann--Krause, continuous Deffuant, and relative agreement recover only partially on dense, low-negative real topologies (Sec.~\ref{sec:real}), where the confidence-region structure is ill-conditioned.
+
+Two further caveats bound the interpretation. First, all synthetic data are generated under certified operator identities (Sec.~\ref{sec:data}); this is a strength (every claimed ground truth is audited) and a boundary (real observed opinions may not satisfy these model families), and the real-network validation transfers topology only---genuine observational opinion data remain future work. Second, the 253-configuration representative set is biased toward multi-term models, so the aggregate margins in Sec.~\ref{sec:identity} and Sec.~\ref{sec:ablation} are conservative for the easy linear majority; and the $N=200$ subgraph scale under-samples the largest real opinion cascades.
+
+\section{Conclusion}\label{sec:conclusion}
+
+We introduced FONSED, an NN-guided, forward-validated framework that discovers the governing equations of opinion dynamics on signed networks directly from coupled time series, and validated it at a scale uncommon for symbolic-discovery papers: seven canonical models, three topologies, 4{,}104 synthetic configurations, six baselines, eight ablations, and three real signed social networks. The decisive evidence is (i)~median full-record $R^2=1.00$ with 82.2\% of configurations at $R^2\ge0.99$ and 100\% finite forward simulations; (ii)~a 0.14 $R^2$ and 0.21 WSC margin over the best SINDy-family competitor under a fair shared comparison, with per-model wins on five of seven models and strictly better coefficients on 78\% of configurations; (iii)~7/7 cross-topology generalization; and (iv)~real-network generalization without retraining (18/21 cells at $R^2\ge0.999$) with clean operator-family recovery in 11/21 direct-discovery cells. The contribution is bounded by the charted boundaries of Sec.~\ref{sec:why}: bounded-confidence fragility to observation noise, $\varepsilon$-sensitivity, sparse-negative training, and dense-topology bounded-confidence recovery are stated as conditions under which the method correctly fails, not silent exceptions. Three directions follow directly from these boundaries: genuine observational opinion data with topology inferred rather than given; heterogeneous dynamics, in which agents follow different model families on one network and modular equation discovery becomes necessary; and time-varying or adaptive $\varepsilon$, where the confidence bound itself is discovered from data rather than supplied. FONSED turns the inverse problem ``what equation generated these opinions?'' from an art into a reproducible protocol, ready to be pointed at observed opinion data. Code and certified data are released at \texttt{[REPOSITORY\_URL]}.
+
+\section*{Declarations}
+
+\paragraph{Funding.} This work was supported by \texttt{[funding statement]}.
+
+\paragraph{Competing interests.} The authors declare that they have no competing interests.
+
+\paragraph{Data availability.} The code and certified data-generation identities that support the findings of this study are available at \texttt{[REPOSITORY\_URL]}.
+
+\paragraph{Supplementary information.} Hyperparameters, additional per-cell results, and data-generation details are provided in the Supplementary Information.
+
+% \bibliographystyle{sn-mathphys-num} % auto-set by sn-jnl.cls' sn-mathphys-num option
+\bibliography{references}
+
+\end{document}

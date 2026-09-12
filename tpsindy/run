@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -ex
+
+# This is the master script for the capsule. When you click "Reproducible Run", the code in this file will execute.
+
+matlab -nodisplay -r "addpath(genpath('.')); FHNMain"
+python3 -u FHN/Example_Inference_FHN.py "$@"
+matlab -nodisplay -r "addpath(genpath('.')); FHNplot"
+
+matlab -nodisplay -r "addpath(genpath('.')); rosslermain"
+python3 -u Ross/Example_Inference_Rossler.py "$@"
+matlab -nodisplay -r "addpath(genpath('.')); Rosslerplot"
+
+matlab -nodisplay -r "addpath(genpath('.')); KuramotoMain"
+python3 -u Kura/Example_Inference_Kuramoto.py "$@"
+matlab -nodisplay -r "addpath(genpath('.')); Kuramotoplot"
+
+matlab -nodisplay -r "addpath(genpath('.')); structural_balance"
+python3 -u SB/Example_Inference_StruBal.py "$@"
+matlab -nodisplay -r "addpath(genpath('.')); StruBalplot"
+
+matlab -nodisplay -r "addpath(genpath('.')); HindmarshMain"
+python3 -u HR/Example_Inference_HindmarshRose.py "$@"
+matlab -nodisplay -r "addpath(genpath('.')); HRplot"
+
+matlab -nodisplay -r "addpath(genpath('.')); Kuramoto_hetero_Main"
+python3 -u Inferrability/HeterogeneousDynamicsDemo.py "$@"
+matlab -nodisplay -r "addpath(genpath('.')); KuramotoSigma_sMAPE"
+
+matlab -nodisplay -r "addpath(genpath('.')); Alternative_distance_Main"
+#python3 -u Inferrability/Gene_alternativeEquation.py "$@"
+
+python3 -u Robustness/Ablation_fullMethod.py "$@"
+python3 -u Robustness/Ablation_nosampling.py "$@"
+python3 -u Robustness/Ablation_AIC.py "$@"
+python3 -u Robustness/Ablation_onlyPhase2.py "$@"
+python3 -u Robustness/Ablation_noNormalization.py "$@"
+matlab -nodisplay -r "addpath(genpath('.')); Ablationplot"
+
+matlab -nodisplay -r "addpath(genpath('.')); Kuramoto_observationalNoise_Main"
+python3 -u Robustness/Robustness_ObservationalNoiseDemo.py "$@"
+matlab -nodisplay -r "addpath(genpath('.')); ObservationalNoiseplot"
+matlab -nodisplay -r "addpath(genpath('.')); RobustnessCurvesplot"
+
+matlab -nodisplay -r "addpath(genpath('.')); HindmarshRose_Timelength_SINDy"
+matlab -nodisplay -r "addpath(genpath('.')); HR_observationalNoise_ARNI_comp"
+matlab -nodisplay -r "addpath(genpath('.')); Robustness_MethodsComparison"
+
+python3 -u RealData/RealDataInference.py "$@"
+matlab -nodisplay -r "addpath(genpath('.')); RealEpidemic_H1N1_Plot"
+matlab -nodisplay -r "addpath(genpath('.')); RealEpidemic_Sars_Plot"
+matlab -nodisplay -r "addpath(genpath('.')); RealEpidemic_covid19_Plot"
+
+matlab -nodisplay -r "addpath(genpath('.')); FHN_differentCouplingStren_Main"
+python3 -u Inferrability/FHNsynchronizationDemo.py "$@"
+matlab -nodisplay -r "addpath(genpath('.')); SynchronizationFHNplot"
