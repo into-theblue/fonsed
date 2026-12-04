@@ -1,0 +1,2 @@
+model,config_id,topology,N,epsilon,chi,f_negative
+friedkin_johnsen,21,BA,100,-1.0,0.0,0.2
